@@ -18,3 +18,72 @@ def test_leaves_free_road_alone():
 
 def test_brakes_hard_when_close_and_closing():
     assert safe_policy(throttle)(obs(20, 10, -15))[1] == -1.0
+
+
+def test_far_lead_at_same_speed_keeps_throttle():
+    assert safe_policy(throttle)(obs(10, 100, 0))[1] == 1.0
+
+
+def test_never_raises_a_braking_request():
+    def brake(o):
+        return np.array([0.0, -1.0])
+
+    for gap in (5, 30, 100):
+        assert safe_policy(brake)(obs(20, gap, -5))[1] == -1.0
+
+
+def test_steering_is_untouched():
+    def steer(o):
+        return np.array([0.7, 1.0])
+
+    assert safe_policy(steer)(obs(20, 10, -15))[0] == 0.7
+
+
+def test_does_not_mutate_policy_output():
+    out = np.array([0.0, 1.0])
+    safe_policy(lambda o: out)(obs(20, 10, -15))
+    assert out[1] == 1.0
+
+
+def test_smaller_gap_never_allows_more_throttle():
+    f = safe_policy(throttle)
+    cmds = [f(obs(15, g, -3))[1] for g in (10, 20, 40, 80)]
+    assert cmds == sorted(cmds)
+
+
+def test_stopped_car_behind_stopped_lead_with_room_can_creep():
+    assert safe_policy(throttle)(obs(0, 50, 0))[1] > 0
+
+
+def test_command_stays_in_range():
+    f = safe_policy(throttle)
+    for speed in (0, 5, 20, 30):
+        for gap in (1, 10, 60):
+            assert -1.0 <= f(obs(speed, gap, -5))[1] <= 1.0
+
+
+# Safe behaviour expected from the other ADAS agent's files. Strict xfail while they are
+# unchanged: when one is fixed, the test errors and the mark should be removed.
+import pytest  # noqa: E402
+
+from adas import mpc  # noqa: E402
+
+NAN_OBS = np.full(8, np.nan, dtype=np.float32)
+
+
+@pytest.mark.xfail(strict=True, reason="mpc.policy raises on a NaN observation")
+def test_mpc_brakes_on_nan_observation():
+    out = mpc.policy(NAN_OBS)
+    assert np.all(np.isfinite(out)) and out[1] <= 0.0
+
+
+@pytest.mark.xfail(strict=True, reason="the filter passes a NaN gap through unfiltered")
+def test_filter_brakes_on_nan_gap():
+    o = np.array([0, 0, 0.5, 0, 0, 0, np.nan, 0], dtype=np.float32)
+    assert safe_policy(throttle)(o)[1] <= 0.0
+
+
+@pytest.mark.xfail(strict=True, reason="brake=0 fails late with ZeroDivisionError")
+def test_filter_rejects_zero_brake_when_built():
+    with pytest.raises(ValueError):
+        safe_policy(throttle, brake=0.0)

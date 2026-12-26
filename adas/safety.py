@@ -3,16 +3,18 @@
 The control-barrier idea comes from cbf_safety_filter.py in
 github.com/darshmenon/rosnav, reduced here to the braking axis. Barrier:
 h = gap - min_gap - (v^2 - v_lead^2) / (2 * brake), the room left if both cars
-brake equally hard. The filter keeps dh/dt >= -alpha * h.
+brake equally hard. The filter keeps dh/dt >= -alpha * h, and brakes fully when
+the time to collision or the required deceleration is critical.
 
     python -m adas.safety
 """
 import numpy as np
 
+from .controllers import aeb_needed
 from .env import MAX_ACCEL, MAX_BRAKE, SENSOR_RANGE
 
 
-def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=6.0):
+def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=6.0, ttc=2.5):
     def wrapped(obs):
         action = np.array(policy(obs), dtype=float)
         if obs[6] >= 1.0:  # nothing ahead
@@ -24,6 +26,8 @@ def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=6.0):
         # dh/dt = (lead - v) - v * accel / brake >= -alpha * h, lead speed held
         limit = brake * (alpha * h + lead - v) / max(v, 1.0)
         limit = float(np.clip(limit, -MAX_BRAKE, MAX_ACCEL))
+        if aeb_needed(v, gap, lead) or (v - lead > 0.1 and gap / (v - lead) < ttc):
+            limit = -MAX_BRAKE
         action[1] = min(action[1], limit / (MAX_ACCEL if limit >= 0 else MAX_BRAKE))
         return action
 
