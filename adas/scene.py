@@ -11,14 +11,18 @@ and the centre line is in world x, y.
 import json
 import os
 import sys
+from dataclasses import replace
 
 from .env import CAR_LENGTH, CAR_WIDTH, PED_RADIUS, PED_START, SIGN_RANGE
 from .evaluate import INFEASIBLE, LEVELS, early_brake_threat, perturb, stopping_room
 from .scenarios import MIN_DISTANCE, SCENARIOS
 
 
-def scene_description(name, level="clean", seed=0):
+def scene_description(name, level="clean", seed=0, zone=None):
+    """zone: optional (start_s, end_s, speed) caution zone to add to the scenario."""
     sc = perturb(SCENARIOS[name](), level, seed)
+    if zone:
+        sc = replace(sc, caution_zones=[tuple(zone)])
     road = sc.road
     ped = None
     if sc.pedestrian is not None:

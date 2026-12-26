@@ -38,3 +38,9 @@ def test_export_writes_valid_json(tmp_path):
     export_scene("cut_in", "clean", 0, str(tmp_path / "s.json"))
     data = json.load(open(tmp_path / "s.json"))
     assert data["lead"]["cut_in"] and len(data["road"]["centre"]) > 100
+
+
+def test_zone_argument_adds_a_caution_zone():
+    s = scene_description("pedestrian_crossing", "clean", 0, zone=(100.0, 170.0, 13.0))
+    assert s["caution_zones"] == [{"start_s": 100.0, "end_s": 170.0, "speed": 13.0}]
+    assert scene_description("pedestrian_crossing", "clean", 0)["caution_zones"] == []
