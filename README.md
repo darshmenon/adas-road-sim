@@ -54,6 +54,18 @@ Camera lane keeping stayed in lane on 20 unseen roads, with a mean lateral error
 0.064 m against 0.011 m using the true position. The camera is a synthetic view with
 only the two lane lines, so this says nothing about real images.
 
+## Safety filter
+
+`adas.safety.safe_policy` wraps any driver and limits its throttle and brake when the
+gap ahead gets unsafe. The idea comes from the control-barrier filter in
+[rosnav](https://github.com/darshmenon/rosnav).
+
+    python3 -m adas.safety
+
+With a driver that always uses full throttle, the filter cuts scenarios with a
+collision from four to two (hard-braking lead and cut-in remain). It does not change
+the pass count of the rule-based or trained driver.
+
 ## MetaDrive traffic
 
     pip install metadrive-simulator==0.4.3

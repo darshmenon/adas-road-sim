@@ -1,0 +1,48 @@
+"""Safety filter that can wrap any driver: brake if the gap would become unsafe.
+
+The control-barrier idea comes from cbf_safety_filter.py in
+github.com/darshmenon/rosnav, reduced here to the braking axis. Barrier:
+h = gap - min_gap - (v^2 - v_lead^2) / (2 * brake), the room left if both cars
+brake equally hard. The filter keeps dh/dt >= -alpha * h.
+
+    python -m adas.safety
+"""
+import numpy as np
+
+from .env import MAX_ACCEL, MAX_BRAKE, SENSOR_RANGE
+
+
+def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=6.0):
+    def wrapped(obs):
+        action = np.array(policy(obs), dtype=float)
+        if obs[6] >= 1.0:  # nothing ahead
+            return action
+        gap = float(obs[6]) * SENSOR_RANGE
+        v = float(obs[2]) * 30.0
+        lead = max(v + float(obs[7]) * 15.0, 0.0)
+        h = gap - min_gap - max(v * v - lead * lead, 0.0) / (2 * brake)
+        # dh/dt = (lead - v) - v * accel / brake >= -alpha * h, lead speed held
+        limit = brake * (alpha * h + lead - v) / max(v, 1.0)
+        limit = float(np.clip(limit, -MAX_BRAKE, MAX_ACCEL))
+        action[1] = min(action[1], limit / (MAX_ACCEL if limit >= 0 else MAX_BRAKE))
+        return action
+
+    return wrapped
+
+
+if __name__ == "__main__":
+    from .controllers import policy as rules
+    from .evaluate import evaluate
+
+    drivers = {"full throttle": lambda obs: np.array([rules(obs)[0], 1.0]), "rules": rules}
+    try:
+        from .train import load_policy
+        drivers["trained"] = load_policy()
+    except (OSError, ImportError):
+        pass
+    for name, driver in drivers.items():
+        for label, d in ((name, driver), (name + " + filter", safe_policy(driver))):
+            res = evaluate(d)
+            crashed = [s for s, r in res.items() if r["collision"]]
+            passed = sum(r["pass"] for r in res.values())
+            print(f"{label:24s} passed {passed}/{len(res)}  collisions: {', '.join(crashed) or 'none'}")
