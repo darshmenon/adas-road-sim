@@ -58,6 +58,10 @@ class Scenario:
     max_brake: float = MAX_BRAKE        # m/s^2 the road surface allows
     pedestrian: tuple = None            # (s_m, trigger_gap_m, walk_speed)
     speed_limits: list = field(default_factory=list)  # (sign_s_m, limit_m/s)
+    # opt-in marked zones with a known caution speed (for example before a crossing):
+    # (start_s_m, end_s_m, speed_m/s). Like a speed limit sign the target is lowered from
+    # the moment the start is in view, but it is advice, so going faster is not a violation.
+    caution_zones: list = field(default_factory=list)
 
 
 def with_weather(scenario, weather):
@@ -96,6 +100,7 @@ class AdasEnv(gym.Env):
         self._ped_walking = False
         self._pending = deque([np.zeros(2)] * int(round(sc.reaction_delay / DT)))
         self._applied = np.zeros(2)
+        self._limits = sorted(sc.speed_limits)  # sorted once per episode
         return self._obs(), self._info()
 
     @property
@@ -123,7 +128,7 @@ class AdasEnv(gym.Env):
     @property
     def speed_limit(self):
         """Limit in force at the ego position, None before the first sign."""
-        passed = [v for s, v in sorted(self.scenario.speed_limits) if s <= self.s]
+        passed = [v for s, v in self._limits if s <= self.s]
         return passed[-1] if passed else None
 
     @property
@@ -134,6 +139,8 @@ class AdasEnv(gym.Env):
         limits = [v for s, v in sc.speed_limits if 0.0 < s - self.s <= in_view]
         if self.speed_limit is not None:
             limits.append(self.speed_limit)
+        limits += [v for start, end, v in sc.caution_zones
+                   if self.s < end and start - self.s <= in_view]
         return min([sc.set_speed, *limits])
 
     def _noise(self, std):
@@ -226,7 +233,7 @@ class AdasEnv(gym.Env):
         terminated = info["collision"] or info["off_lane"]
         truncated = self.t >= sc.duration or self.s >= self.road.length - 1.0
 
-        target = self.target_speed
+        target = max(self.target_speed, 0.1)  # a limit of 0 must not divide by zero
         reward = (1.0
                   - (self.d / (self.road.lane_width / 2)) ** 2
                   - 0.5 * min(abs(self.v - target) / target, 1.0)
