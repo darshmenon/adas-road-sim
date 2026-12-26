@@ -8,10 +8,12 @@ from .env import CAR_LENGTH, MAX_ACCEL, MAX_BRAKE, MAX_STEER, SENSOR_RANGE, WHEE
 
 # lane keeping: desired closed-loop natural frequency (rad/s) and damping
 # (gentle enough to stay stable with about 0.5 s of delay or lag)
-LK_FREQ = 1.2
-LK_DAMPING = 1.0
+LK_FREQ = 1.0
+LK_DAMPING = 1.4
 # weight of the curvature 20 m ahead in the feedforward, to start turning early
-LK_PREVIEW = 0.35
+LK_PREVIEW = 0.45
+# the gains lane changes were tuned and tested with (before the retune above for delay)
+LC_FREQ, LC_DAMPING, LC_PREVIEW = 1.2, 1.0, 0.35
 # IDM
 IDM_ACCEL = 2.0
 IDM_DECEL = 2.5
@@ -21,18 +23,26 @@ STANDSTILL_GAP = 4.0
 AEB_TTC = 1.5        # s
 AEB_DECEL = 4.0      # m/s^2 of required deceleration
 AEB_MARGIN = 2.0     # m
+# opt-in: firm braking while over the set speed. IDM's free-road term fades as the speed
+# nears the target, so after a lower limit sign is seen the car is still too fast at the
+# sign (known_failures.md, group B). 4.8 m/s^2 stays under the 5.0 that rain allows.
+OVERSPEED_DECEL = 4.8  # m/s^2
+OVERSPEED_TOLERANCE = 0.05  # m/s over the set speed before it applies
 
 
-def lane_keep(d, psi, v, curvature):
+def lane_keep(d, psi, v, curvature, freq=None, damping=None):
     """Steering angle (rad): curvature feedforward plus speed-scheduled feedback."""
+    freq = LK_FREQ if freq is None else freq
+    damping = LK_DAMPING if damping is None else damping
     v = max(v, 5.0)
-    feedback = -WHEELBASE / v ** 2 * (LK_FREQ ** 2 * d + 2 * LK_DAMPING * LK_FREQ * v * psi)
+    feedback = -WHEELBASE / v ** 2 * (freq ** 2 * d + 2 * damping * freq * v * psi)
     return np.arctan(WHEELBASE * curvature) + feedback
 
 
-def preview_curvature(obs):
+def preview_curvature(obs, preview=None):
     """Curvature (1/m) used for the feedforward, blended from obs[4] and obs[5]."""
-    return ((1.0 - LK_PREVIEW) * obs[4] + LK_PREVIEW * obs[5]) * 0.01
+    preview = LK_PREVIEW if preview is None else preview
+    return ((1.0 - preview) * obs[4] + preview * obs[5]) * 0.01
 
 
 def idm(v, set_speed, gap=None, lead_speed=0.0):
@@ -54,8 +64,11 @@ def aeb_needed(v, gap, lead_speed):
     return gap / closing < AEB_TTC or required > AEB_DECEL
 
 
-def policy(obs):
-    """obs (8) -> [steer, accel], both in [-1, 1]."""
+def policy(obs, overspeed_decel=None):
+    """obs (8) -> [steer, accel], both in [-1, 1].
+
+    overspeed_decel (m/s^2, off by default): brake at least this hard while the speed is
+    above the set speed (see OVERSPEED_DECEL)."""
     obs = [float(x) for x in obs]
     d = obs[0] * 3.5          # the observation is normalised by lane width
     psi = obs[1] * 0.5
@@ -69,6 +82,8 @@ def policy(obs):
 
     steer = lane_keep(d, psi, v, preview_curvature(obs)) / MAX_STEER
     accel = idm(v, set_speed, gap, lead_speed)
+    if overspeed_decel and v > set_speed + OVERSPEED_TOLERANCE:
+        accel = min(accel, -overspeed_decel)
     if gap is not None and aeb_needed(v, gap, lead_speed):
         accel = -MAX_BRAKE
     accel /= MAX_ACCEL if accel >= 0 else MAX_BRAKE
@@ -89,6 +104,11 @@ def lane_change_policy(obs):
     target = 3.5 if requested and (safe or d > 1.75) else 0.0
     # limiting the offset fed to the lane keeper limits the lateral speed
     error = float(np.clip(d - target, -1.0, 1.0))
-    steer = lane_keep(error, psi, v, preview_curvature(obs)) / MAX_STEER
+    steer = lane_keep(error, psi, v, preview_curvature(obs, LC_PREVIEW), LC_FREQ, LC_DAMPING) / MAX_STEER
     accel = policy(obs[:8])[1]
     return np.clip([steer, accel], -1.0, 1.0).astype(np.float32)
+
+
+def overspeed_policy(obs):
+    """The rule-based driver with the over-speed braking floor switched on."""
+    return policy(obs, overspeed_decel=OVERSPEED_DECEL)
