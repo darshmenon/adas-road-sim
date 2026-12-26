@@ -28,6 +28,9 @@ AEB_MARGIN = 2.0     # m
 # sign (known_failures.md, group B). 4.8 m/s^2 stays under the 5.0 that rain allows.
 OVERSPEED_DECEL = 4.8  # m/s^2
 OVERSPEED_TOLERANCE = 0.05  # m/s over the set speed before it applies
+# the floor grows with the excess (1/s), so a small excess, such as a start a little over the
+# set speed, gets a gentle floor and only a large one reaches OVERSPEED_DECEL
+OVERSPEED_GAIN = 1.5
 
 
 def lane_keep(d, psi, v, curvature, freq=None, damping=None):
@@ -83,7 +86,7 @@ def policy(obs, overspeed_decel=None):
     steer = lane_keep(d, psi, v, preview_curvature(obs)) / MAX_STEER
     accel = idm(v, set_speed, gap, lead_speed)
     if overspeed_decel and v > set_speed + OVERSPEED_TOLERANCE:
-        accel = min(accel, -overspeed_decel)
+        accel = min(accel, -min(overspeed_decel, OVERSPEED_GAIN * (v - set_speed)))
     if gap is not None and aeb_needed(v, gap, lead_speed):
         accel = -MAX_BRAKE
     accel /= MAX_ACCEL if accel >= 0 else MAX_BRAKE
