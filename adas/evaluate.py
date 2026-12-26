@@ -7,10 +7,15 @@ must end in the left lane without entering it in front of or beside a vehicle.
 
     python -m adas.evaluate [scenario ...]
     python -m adas.evaluate --robust [--seeds N] [scenario ...]
+    python -m adas.evaluate --csv trials.csv [--seeds N] [--first-seed N] [scenario ...]
 
 --robust reports the pass rate per perturbation level. Seed 0 uses the scenario
 as written; other seeds draw new sensor noise and jitter the initial conditions.
+--csv runs the same trials and writes one seed,success,status row per trial, the
+format robot-eval-gate reads. The seed column numbers the trials in a fixed order
+(level, then scenario, then seed), so two drivers on the same scenarios pair up.
 """
+import csv
 import argparse
 from dataclasses import replace
 
@@ -41,6 +46,30 @@ LEVELS = {
 }
 
 
+BTN_CAP = 9.99
+
+
+def brake_threat(info, max_brake):
+    """Brake threat number: the deceleration needed to stop in the gap (closing speed
+    squared over twice the gap) divided by the most the road allows. Above 1 the
+    collision can no longer be avoided by braking. 0 with nothing ahead or not closing.
+    run_scenario reports it at first sight, which is what decides if a case is passable."""
+    gap, closing = info["gap"], info["speed"] - info["lead_speed"] if info["gap"] is not None else 0.0
+    if gap is None or closing <= 0.1:
+        return 0.0
+    return min(closing ** 2 / (2.0 * max(gap, 0.1)) / max_brake, BTN_CAP)
+
+
+def early_brake_threat(scenario, btn):
+    """Brake threat number if the object were seen at the earliest sight that is possible.
+    A pedestrian can be seen at the kerb when it starts to walk (the trigger gap); anything
+    else is first seen at the sensor range, so it is the same as `btn`."""
+    if scenario.pedestrian is None:
+        return btn
+    trigger = scenario.pedestrian[1]
+    return scenario.ego_speed ** 2 / (2.0 * trigger) / scenario.max_brake
+
+
 def run_scenario(policy, name, scenario=None, seed=0):
     env = AdasEnv(scenario or SCENARIOS[name]())
     obs, info = env.reset(seed=seed)
@@ -48,10 +77,14 @@ def run_scenario(policy, name, scenario=None, seed=0):
     min_ttc = info["ttc"]
     min_gap = np.inf if info["gap"] is None else info["gap"]
     speed_errors = []
+    btn = None  # brake threat number the first time something closing is inside the sensor range
     done = False
     while not done:
         speed = info["speed"]
         obs, _, terminated, truncated, info = env.step(policy(obs))
+        if btn is None and info["gap"] is not None and info["gap"] <= env.scenario.sensor_range:
+            threat = brake_threat(info, env.scenario.max_brake)
+            btn = threat if threat > 0.0 else None
         done = terminated or truncated
         max_lat = max(max_lat, abs(info["d"]))
         max_decel = max(max_decel, (speed - info["speed"]) / DT)
@@ -76,6 +109,8 @@ def run_scenario(policy, name, scenario=None, seed=0):
         "min_gap": float(min_gap),          # inf: never had a lead
         "mean_speed_error": float(np.mean(speed_errors)),
         "max_decel": float(max_decel),
+        "btn": float(btn or 0.0),   # at first sight: above 1, braking alone cannot avoid it
+        "btn_early": float(early_brake_threat(env.scenario, btn or 0.0)),  # at the earliest possible sight
         "distance": float(info["s"]),
         "limit_excess": float(limit_excess),
     }
@@ -134,8 +169,10 @@ def perturb(scenario, level, seed):
     return scenario if weather is None else with_weather(scenario, weather)
 
 
-def evaluate_robust(policy, lane_policy, scenario_names=None, seeds=10, levels=None):
-    """Returns {level: {scenario name: [metrics for each seed]}}."""
+def evaluate_robust(policy, lane_policy, scenario_names=None, seeds=10, levels=None,
+                    first_seed=0):
+    """Returns {level: {scenario name: [metrics for each seed]}}, for seeds first_seed up to
+    first_seed + seeds - 1 (use a later first_seed for out-of-sample runs)."""
     names = scenario_names or [*SCENARIOS, *LANE_CHANGE_SCENARIOS]
     out = {}
     for level in levels or LEVELS:
@@ -146,8 +183,38 @@ def evaluate_robust(policy, lane_policy, scenario_names=None, seeds=10, levels=N
             else:
                 factory, run, control = LANE_CHANGE_SCENARIOS[name], run_lane_change, lane_policy
             out[level][name] = [run(control, name, perturb(factory(), level, seed), seed)
-                                for seed in range(seeds)]
+                                for seed in range(first_seed, first_seed + seeds)]
     return out
+
+
+# (level, scenario) pairs no driver can pass, because stopping takes more room than the
+# sensor sees: stopped_vehicle at 25 m/s needs 25^2 / (2 * 5.0) = 62.5 m on the wet road
+# of night_rain, and that level senses 50 m. See docs/known_failures.md, group A.
+INFEASIBLE = {("night_rain", "stopped_vehicle")}
+
+
+def stopping_room(speed, max_brake):
+    return speed ** 2 / (2.0 * max_brake)
+
+
+def write_trials_csv(results, path):
+    """Write evaluate_robust results as seed,success,status,level,scenario,btn rows; returns the row count.
+
+    Trials in INFEASIBLE get status "invalid", so robot-eval-gate leaves them out of the
+    success rate instead of counting them as failures."""
+    n = 0
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["seed", "success", "status", "level", "scenario", "btn", "btn_early"])
+        for level, by_name in results.items():
+            for name, trials in by_name.items():
+                status = "invalid" if (level, name) in INFEASIBLE else "ok"
+                for trial in trials:
+                    writer.writerow([n, int(bool(trial["pass"])), status, level, name,
+                                     round(trial.get("btn", 0.0), 3),
+                                     round(trial.get("btn_early", 0.0), 3)])
+                    n += 1
+    return n
 
 
 def format_robust(results):
@@ -177,19 +244,37 @@ def format_lane_change(results):
 
 
 def main():
-    from .controllers import lane_change_policy, policy
+    from .controllers import lane_change_policy
+    from .controllers import policy as base_policy
+    policy = base_policy
 
     parser = argparse.ArgumentParser(description="Evaluate the classical baseline.")
     known = [*SCENARIOS, *LANE_CHANGE_SCENARIOS]
     parser.add_argument("scenarios", nargs="*", choices=[[], *known], metavar="scenario")
     parser.add_argument("--robust", action="store_true", help="pass rate per perturbation")
     parser.add_argument("--seeds", type=int, default=10)
+    parser.add_argument("--first-seed", type=int, default=0, metavar="N",
+                        help="first seed of --seeds (300 for fresh seeds after a 0-299 run)")
+    parser.add_argument("--csv", metavar="FILE", help="write per-seed rows for robot-eval-gate")
+    parser.add_argument("--filter", action="store_true",
+                        help="wrap the driver in the braking safety filter (adas.safety)")
+    parser.add_argument("--levels", nargs="+", choices=list(LEVELS), metavar="level",
+                        help="perturbation levels for --csv and --robust (default: all)")
     args = parser.parse_args()
     if args.seeds < 1:
         parser.error("--seeds must be at least 1")
     names = args.scenarios or known
+    if args.filter:
+        from .safety import safe_policy
+        policy = safe_policy(policy)
+    if args.csv:
+        results = evaluate_robust(policy, lane_change_policy, names, args.seeds, args.levels,
+                                  args.first_seed)
+        print(f"wrote {write_trials_csv(results, args.csv)} trials to {args.csv}")
+        return
     if args.robust:
-        print(format_robust(evaluate_robust(policy, lane_change_policy, names, args.seeds)))
+        print(format_robust(evaluate_robust(
+            policy, lane_change_policy, names, args.seeds, args.levels, args.first_seed)))
         return
     lane = [n for n in names if n in LANE_CHANGE_SCENARIOS]
     road = [n for n in names if n in SCENARIOS]
