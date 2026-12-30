@@ -14,6 +14,7 @@ from .controllers import STANDSTILL_GAP, TIME_GAP, aeb_needed
 from .env import MAX_ACCEL, MAX_BRAKE, MAX_STEER, SENSOR_RANGE, WHEELBASE
 
 HORIZON, STEP = 10, 0.2
+BLIND_BRAKE = 0.6  # action units, 4.8 m/s^2
 COMFORT_BRAKE = 3.0  # m/s^2 the plan counts on for stopping behind the lead
 
 
@@ -58,7 +59,9 @@ def plan(d, psi, v, set_speed, curvature, gap=None, lead_speed=0.0):
 
 
 def policy(obs):
-    """obs (8) -> [steer, accel], both in [-1, 1]."""
+    """obs (8) -> [steer, accel], both in [-1, 1]. Brakes on a non-finite observation."""
+    if not np.all(np.isfinite(obs)):
+        return np.array([0.0, -BLIND_BRAKE], dtype=np.float32)
     obs = [float(x) for x in obs]
     d, psi, v = obs[0] * 3.5, obs[1] * 0.5, obs[2] * 30.0
     now, ahead = obs[4] * 0.01, obs[5] * 0.01

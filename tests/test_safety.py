@@ -73,7 +73,6 @@ from adas import mpc  # noqa: E402
 NAN_OBS = np.full(8, np.nan, dtype=np.float32)
 
 
-@pytest.mark.xfail(strict=True, reason="mpc.policy raises on a NaN observation")
 def test_mpc_brakes_on_nan_observation():
     out = mpc.policy(NAN_OBS)
     assert np.all(np.isfinite(out)) and out[1] <= 0.0
