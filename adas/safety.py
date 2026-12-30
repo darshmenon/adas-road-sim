@@ -20,14 +20,28 @@ from .env import MAX_ACCEL, MAX_BRAKE, SENSOR_RANGE
 BLIND_BRAKE = 0.6  # action units, 4.8 m/s^2
 
 
+def blind_steer(policy, obs, last_steer):
+    """Steering for a bad observation: keep following the lane if the lane channels
+    are good, otherwise hold the last steering. Braking is decided by the caller."""
+    if not np.all(np.isfinite(obs[:6])):
+        return last_steer
+    lane_only = np.array(obs, dtype=np.float32)
+    lane_only[6], lane_only[7] = 1.0, 0.0
+    return float(policy(lane_only)[0])
+
+
 def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=5.0, ttc=2.5):
     if not (brake > 0 and alpha > 0 and min_gap >= 0 and ttc >= 0):
         raise ValueError("need brake > 0, alpha > 0, min_gap >= 0 and ttc >= 0")
 
+    last_steer = [0.0]
+
     def wrapped(obs):
         if not np.all(np.isfinite(obs)):
-            return np.array([0.0, -BLIND_BRAKE])
+            steer = blind_steer(policy, obs, last_steer[0])
+            return np.array([steer, -BLIND_BRAKE])
         action = np.array(policy(obs), dtype=float)
+        last_steer[0] = float(action[0])
         if obs[6] >= NO_LEAD:  # nothing ahead
             return action
         gap = float(obs[6]) * SENSOR_RANGE

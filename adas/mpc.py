@@ -61,7 +61,10 @@ def plan(d, psi, v, set_speed, curvature, gap=None, lead_speed=0.0):
 def policy(obs):
     """obs (8) -> [steer, accel], both in [-1, 1]. Brakes on a non-finite observation."""
     if not np.all(np.isfinite(obs)):
-        return np.array([0.0, -BLIND_BRAKE], dtype=np.float32)
+        steer = 0.0
+        if np.all(np.isfinite(obs[:6])):  # the lane is still known: keep steering along it
+            steer = policy(np.array([*obs[:6], 1.0, 0.0], dtype=np.float32))[0]
+        return np.array([steer, -BLIND_BRAKE], dtype=np.float32)
     obs = [float(x) for x in obs]
     d, psi, v = obs[0] * 3.5, obs[1] * 0.5, obs[2] * 30.0
     now, ahead = obs[4] * 0.01, obs[5] * 0.01

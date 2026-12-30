@@ -125,16 +125,19 @@ class AdasEnv(gym.Env):
         return self.lead_s is not None
 
     def _ped_heading_in(self):
-        """Constant-velocity prediction: will the walking pedestrian be in the lane by
-        about the time the car arrives? Only with Scenario.pedestrian_track."""
-        if not (self.scenario.pedestrian_track and self._ped_walking):
+        """Constant-velocity prediction: will the walking pedestrian be in the car's path
+        when the car gets there? Only with Scenario.pedestrian_track."""
+        walk = 0.0 if self.scenario.pedestrian is None else self.scenario.pedestrian[2]
+        if not (self.scenario.pedestrian_track and self._ped_walking and walk > 0):
             return False
-        edge = -self.road.lane_width / 2
-        if self.ped_y >= edge:
+        if self.ped_y >= -self.road.lane_width / 2:
             return False  # already in the lane or past it
-        walk = self.scenario.pedestrian[2]
-        arrive = self.ped_gap / max(self.v, 1.0)
-        return walk > 0 and (edge - self.ped_y) / walk <= arrive + TRACK_MARGIN
+        path = CAR_WIDTH / 2 + PED_RADIUS
+        enters, leaves = (-path - self.ped_y) / walk, (path - self.ped_y) / walk
+        # between driving on at full speed and at the present speed
+        soonest = self.ped_gap / max(self.v, self.scenario.set_speed, 1.0)
+        latest = self.ped_gap / max(self.v, 1.0)
+        return enters <= latest + TRACK_MARGIN and leaves >= soonest - TRACK_MARGIN
 
     def _target(self):
         """(gap, speed) of the nearest object in the lane, or (None, None)."""

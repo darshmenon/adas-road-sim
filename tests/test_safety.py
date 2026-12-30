@@ -89,15 +89,15 @@ def test_filter_rejects_zero_brake_when_built():
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
-def test_non_finite_observation_brakes_without_asking_the_driver(bad):
-    def fails(o):
-        raise AssertionError("driver must not see a bad observation")
+def test_non_finite_observation_brakes_and_hides_the_bad_values_from_the_driver(bad):
+    def checks(o):
+        assert np.all(np.isfinite(o)), "driver must not see a bad value"
+        return np.array([0.3, 1.0])
 
     o = obs(20, 50, 0)
     o[6] = bad
-    action = safe_policy(fails)(o)
-    assert action[0] == 0.0 and action[1] < 0
-
+    action = safe_policy(checks)(o)
+    assert action[0] == 0.3 and action[1] < 0  # keeps steering, but brakes
 
 @pytest.mark.parametrize("bad", [dict(brake=0.0), dict(brake=-1.0), dict(alpha=0.0), dict(min_gap=-1.0)])
 def test_rejects_bad_arguments(bad):

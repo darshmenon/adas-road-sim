@@ -184,7 +184,8 @@ one pedestrian and no real sensors.
 `Scenario(pedestrian_track=True)` reports a pedestrian walking towards the lane before
 they are in it, using a constant-velocity prediction. It is off by default. With the
 rule-based driver on 300 runs of `pedestrian_crossing` with noise, lag, delay and rain,
-collisions went from 26 to 0. It assumes the pedestrian is perfectly detected while
+collisions went from 26 to 0
+(seeds 300 to 599; 31 to 0 on seeds 0 to 299). It assumes the pedestrian is perfectly detected while
 still outside the lane, which a real sensor would not do.
 
 ## Theory and tyre dynamics

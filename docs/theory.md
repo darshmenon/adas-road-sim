@@ -11,7 +11,8 @@ Notation: `v` speed, `L` wheelbase, `d` lane offset (left positive), `psi` headi
 
 The rule-based driver steers `delta = atan(L kappa) - (L / v^2)(w^2 d + 2 z w v psi)`,
 with `w = 1.0` rad/s and `z = 1.4`. Linearised, the closed loop is `d'' + 2 z w d' + w^2 d = 0`:
-speed cancels, so the response is the same at any speed.
+speed cancels, so the response is the same at any speed above 5 m/s (the driver clamps `v`
+to 5 in its gains).
 
 ## 2. How much delay it tolerates
 
@@ -19,7 +20,8 @@ With a delay the open loop is `G(s) = (2 z w s + w^2) e^(-s tau) / s^2`. The gai
 
     wc^2 = ((2 z w)^2 + sqrt((2 z w)^4 + 4 w^4)) / 2
 
-and the loop is stable while `tau < atan(2 z w wc / w^2) / wc`, which gives 0.51 s.
+and the loop is stable while `tau < atan(2 z w wc / w^2) / wc`, which gives 0.51 s. The
+simulator's 0.45 s is one step lower, probably because it holds each command for 0.05 s.
 
 ## 3. Tyre slip
 
@@ -41,8 +43,9 @@ moves in 0.05 s steps.
 | 20 | 0.51 | 0.45 | 0.56 | 0.55 |
 | 30 | 0.51 | 0.45 | 0.74 | 0.70 |
 
-The tyre car tolerates more delay at speed because it turns less per radian of steering
-than the kinematic car the gains assume, so the loop gain is lower.
+Two effects compete. The tyres take time to build force, which costs margin (10 m/s).
+The tyre car also turns less per radian of steering than the gains assume, which lowers
+the loop gain and adds margin; this wins at higher speed.
 
 ## 5. Error in a turn
 
@@ -57,6 +60,13 @@ At 20 m/s and `kappa = 0.006` this predicts -1.36 m; the simulator gives -1.38 m
 ## 6. What this does not fix
 
 On the `curved_lane_keep` scenario with tyres the plain driver reaches 1.75 m (it leaves
-the lane) and the corrected one 1.08 m, still over the 0.85 m limit. The formula is for a
-steady turn in the linear tyre range; that scenario has reversing bends up to
-`kappa = 0.008` at 22 m/s. Which of those two matters more has not been measured.
+the lane) and the corrected one 1.08 m, still over the 0.85 m limit. On a constant curve
+at the same 22 m/s and `kappa = 0.008` the formula predicts -2.69 m for the plain driver,
+and the corrected one settles at about -0.30 m. So the steady-turn terms explain the plain
+driver leaving the lane, but most of the corrected driver's remaining error is transient,
+probably from the reversing bends (not isolated).
+
+## 7. Model limits
+
+There is no friction circle: braking and cornering can each use the full grip at the same
+time, so braking in a bend is optimistic, especially in rain.
