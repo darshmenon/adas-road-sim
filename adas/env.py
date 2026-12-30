@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 import gymnasium as gym
 import numpy as np
 
+from .dynamics import MIN_SPEED, lateral_step
 from .road import Road, random_road
 
 DT = 0.05
@@ -61,6 +62,8 @@ class Scenario:
     speed_limits: list = field(default_factory=list)  # (sign_s_m, limit_m/s)
     # opt-in: report a pedestrian walking towards the lane before they are in it
     pedestrian_track: bool = False
+    # opt-in: lateral dynamics with tyre slip instead of the kinematic model
+    tyres: bool = False
     # opt-in marked zones with a known caution speed (for example before a crossing):
     # (start_s_m, end_s_m, speed_m/s). Like a speed limit sign the target is lowered from
     # the moment the start is in view, but it is advice, so going faster is not a violation.
@@ -96,6 +99,7 @@ class AdasEnv(gym.Env):
         self.road = sc.road or random_road(self.np_random)
         self.t, self.s, self.d, self.psi = 0.0, 0.0, sc.init_offset, 0.0
         self.v = sc.ego_speed
+        self.vy, self.r = 0.0, 0.0  # lateral speed and yaw rate, used with tyres
         self.lead_s = None if sc.lead_gap is None else sc.lead_gap + CAR_LENGTH
         self.lead_v = sc.lead_speed
         self._cut_in_done = False
@@ -219,9 +223,13 @@ class AdasEnv(gym.Env):
 
         # kinematic bicycle in road coordinates
         k = self.road.curvature(self.s)
-        s_dot = self.v * np.cos(self.psi) / max(1.0 - self.d * k, 0.1)
-        self.d += self.v * np.sin(self.psi) * DT
-        self.psi += (self.v * np.tan(steer) / WHEELBASE - k * s_dot) * DT
+        if sc.tyres and self.v > MIN_SPEED:
+            self.vy, self.r = lateral_step(self.vy, self.r, self.v, steer, sc.max_brake, DT)
+        else:
+            self.vy, self.r = 0.0, self.v * np.tan(steer) / WHEELBASE
+        s_dot = (self.v * np.cos(self.psi) - self.vy * np.sin(self.psi)) / max(1.0 - self.d * k, 0.1)
+        self.d += (self.v * np.sin(self.psi) + self.vy * np.cos(self.psi)) * DT
+        self.psi += (self.r - k * s_dot) * DT
         self.s += s_dot * DT
         self.v = max(0.0, self.v + accel * DT)
         self.t += DT

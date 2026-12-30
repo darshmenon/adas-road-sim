@@ -187,6 +187,14 @@ rule-based driver on 300 runs of `pedestrian_crossing` with noise, lag, delay an
 collisions went from 26 to 0. It assumes the pedestrian is perfectly detected while
 still outside the lane, which a real sensor would not do.
 
+## Theory and tyre dynamics
+
+`Scenario(tyres=True)` swaps the kinematic car for a dynamic model with tyre slip and a
+grip limit. [docs/theory.md](docs/theory.md) derives the delay the lane keeper can
+tolerate and its error in a turn, and compares both with the simulator.
+
+    python3 -m adas.theory
+
 ## MetaDrive traffic
 
     pip install metadrive-simulator==0.4.3
