@@ -24,6 +24,7 @@ SENSOR_RANGE = 120.0
 CAR_WIDTH = 1.8
 PED_START = -4.0     # m, lateral start of the pedestrian (right of the lane)
 PED_RADIUS = 0.3     # m
+TRACK_MARGIN = 1.0   # s, slack on the predicted arrival
 SIGN_RANGE = 100.0   # m, distance at which a speed limit sign is read
 
 # rain: less grip and some clutter; night: shorter, noisier sensing
@@ -58,6 +59,8 @@ class Scenario:
     max_brake: float = MAX_BRAKE        # m/s^2 the road surface allows
     pedestrian: tuple = None            # (s_m, trigger_gap_m, walk_speed)
     speed_limits: list = field(default_factory=list)  # (sign_s_m, limit_m/s)
+    # opt-in: report a pedestrian walking towards the lane before they are in it
+    pedestrian_track: bool = False
     # opt-in marked zones with a known caution speed (for example before a crossing):
     # (start_s_m, end_s_m, speed_m/s). Like a speed limit sign the target is lowered from
     # the moment the start is in view, but it is advice, so going faster is not a violation.
@@ -117,11 +120,23 @@ class AdasEnv(gym.Env):
     def _lead_in_path(self):
         return self.lead_s is not None
 
+    def _ped_heading_in(self):
+        """Constant-velocity prediction: will the walking pedestrian be in the lane by
+        about the time the car arrives? Only with Scenario.pedestrian_track."""
+        if not (self.scenario.pedestrian_track and self._ped_walking):
+            return False
+        edge = -self.road.lane_width / 2
+        if self.ped_y >= edge:
+            return False  # already in the lane or past it
+        walk = self.scenario.pedestrian[2]
+        arrive = self.ped_gap / max(self.v, 1.0)
+        return walk > 0 and (edge - self.ped_y) / walk <= arrive + TRACK_MARGIN
+
     def _target(self):
         """(gap, speed) of the nearest object in the lane, or (None, None)."""
         found = [(self.gap, self.lead_v)] if self._lead_in_path() else []
-        if (self.ped_y is not None and abs(self.ped_y) < self.road.lane_width / 2
-                and self.ped_gap > -CAR_LENGTH):
+        if (self.ped_y is not None and self.ped_gap > -CAR_LENGTH
+                and (abs(self.ped_y) < self.road.lane_width / 2 or self._ped_heading_in())):
             found.append((self.ped_gap, 0.0))
         return min(found) if found else (None, None)
 

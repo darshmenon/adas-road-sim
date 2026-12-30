@@ -2,13 +2,15 @@
 name = "adas-road-sim"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["numpy", "gymnasium"]
+dependencies = ["numpy", "gymnasium", "scipy"]
 
 [project.optional-dependencies]
 train = ["torch"]
 plot = ["matplotlib", "pillow"]
-test = ["pytest", "scipy"]
-mpc = ["scipy"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["adas"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

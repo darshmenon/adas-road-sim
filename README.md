@@ -179,6 +179,14 @@ as failures:
 The simulator is a single-lane kinematic model with one lead vehicle,
 one pedestrian and no real sensors.
 
+## Early pedestrian warning
+
+`Scenario(pedestrian_track=True)` reports a pedestrian walking towards the lane before
+they are in it, using a constant-velocity prediction. It is off by default. With the
+rule-based driver on 300 runs of `pedestrian_crossing` with noise, lag, delay and rain,
+collisions went from 26 to 0. It assumes the pedestrian is perfectly detected while
+still outside the lane, which a real sensor would not do.
+
 ## MetaDrive traffic
 
     pip install metadrive-simulator==0.4.3
