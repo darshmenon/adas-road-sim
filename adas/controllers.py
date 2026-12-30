@@ -14,6 +14,8 @@ LK_DAMPING = 1.4
 LK_PREVIEW = 0.45
 # the gains lane changes were tuned and tested with (before the retune above for delay)
 LC_FREQ, LC_DAMPING, LC_PREVIEW = 1.2, 1.0, 0.35
+# obs[6] at or above this means no lead is seen
+NO_LEAD = 0.999
 # IDM
 IDM_ACCEL = 2.0
 IDM_DECEL = 2.5
@@ -79,7 +81,7 @@ def policy(obs, overspeed_decel=None):
     set_speed = v + obs[3] * 10.0
 
     gap, lead_speed = None, 0.0
-    if obs[6] < 0.999:
+    if obs[6] < NO_LEAD:
         gap = obs[6] * SENSOR_RANGE
         lead_speed = v + obs[7] * 15.0
 

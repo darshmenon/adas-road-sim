@@ -6,18 +6,29 @@ h = gap - min_gap - (v^2 - v_lead^2) / (2 * brake), the room left if both cars
 brake equally hard. The filter keeps dh/dt >= -alpha * h, and brakes fully when
 the time to collision or the required deceleration is critical.
 
+The default brake is what a wet road allows (5 m/s^2), since the filter can not
+see the weather. A non-finite observation makes it brake without asking the driver.
+
     python -m adas.safety
 """
 import numpy as np
 
-from .controllers import aeb_needed
+from .controllers import NO_LEAD, aeb_needed
 from .env import MAX_ACCEL, MAX_BRAKE, SENSOR_RANGE
 
 
-def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=6.0, ttc=2.5):
+BLIND_BRAKE = 0.6  # action units, 4.8 m/s^2
+
+
+def safe_policy(policy, min_gap=3.0, alpha=1.0, brake=5.0, ttc=2.5):
+    if not (brake > 0 and alpha > 0 and min_gap >= 0 and ttc >= 0):
+        raise ValueError("need brake > 0, alpha > 0, min_gap >= 0 and ttc >= 0")
+
     def wrapped(obs):
+        if not np.all(np.isfinite(obs)):
+            return np.array([0.0, -BLIND_BRAKE])
         action = np.array(policy(obs), dtype=float)
-        if obs[6] >= 1.0:  # nothing ahead
+        if obs[6] >= NO_LEAD:  # nothing ahead
             return action
         gap = float(obs[6]) * SENSOR_RANGE
         v = float(obs[2]) * 30.0

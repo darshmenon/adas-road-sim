@@ -1,5 +1,7 @@
 import numpy as np
+import pytest
 
+from adas.controllers import NO_LEAD
 from adas.safety import safe_policy
 
 
@@ -77,13 +79,34 @@ def test_mpc_brakes_on_nan_observation():
     assert np.all(np.isfinite(out)) and out[1] <= 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="the filter passes a NaN gap through unfiltered")
 def test_filter_brakes_on_nan_gap():
     o = np.array([0, 0, 0.5, 0, 0, 0, np.nan, 0], dtype=np.float32)
     assert safe_policy(throttle)(o)[1] <= 0.0
 
 
-@pytest.mark.xfail(strict=True, reason="brake=0 fails late with ZeroDivisionError")
 def test_filter_rejects_zero_brake_when_built():
     with pytest.raises(ValueError):
         safe_policy(throttle, brake=0.0)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_non_finite_observation_brakes_without_asking_the_driver(bad):
+    def fails(o):
+        raise AssertionError("driver must not see a bad observation")
+
+    o = obs(20, 50, 0)
+    o[6] = bad
+    action = safe_policy(fails)(o)
+    assert action[0] == 0.0 and action[1] < 0
+
+
+@pytest.mark.parametrize("bad", [dict(brake=0.0), dict(brake=-1.0), dict(alpha=0.0), dict(min_gap=-1.0)])
+def test_rejects_bad_arguments(bad):
+    with pytest.raises(ValueError):
+        safe_policy(throttle, **bad)
+
+
+def test_filter_and_driver_agree_on_when_a_lead_is_seen():
+    o = obs(20, 120, -15)
+    o[6] = NO_LEAD
+    assert safe_policy(throttle)(o)[1] == 1.0

@@ -143,7 +143,8 @@ rosnav, a ROS 2 navigation project.
     python3 -m adas.safety
 
 To use it in your own code, wrap a driver. The defaults are `min_gap=3.0` m,
-`alpha=1.0` and `brake=6.0` m/s^2 (the braking the filter assumes for both cars).
+`alpha=1.0` and `brake=5.0` m/s^2 (the braking the filter assumes for both cars,
+which is what a wet road allows).
 
     from adas.safety import safe_policy
     driver = safe_policy(my_driver, min_gap=3.0)
@@ -175,8 +176,7 @@ as failures:
   so stopping takes 25^2 / (2 x 5.0) = 62.5 m, but the sensor sees 50 m. Rain alone (80 m of
   sensing, 31 m needed) is feasible and passes.
 
-The braking safety filter assumes 6.0 m/s^2 by default, while rain allows only 5.0, so pass
-`brake=5.0` under rain. The simulator is a single-lane kinematic model with one lead vehicle,
+The simulator is a single-lane kinematic model with one lead vehicle,
 one pedestrian and no real sensors.
 
 ## MetaDrive traffic
