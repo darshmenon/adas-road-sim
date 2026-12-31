@@ -124,6 +124,11 @@ The trained driver comes from a single run of about 1.2 million steps. It never 
 speed limits or pedestrians in training. The rule-based driver also passes the three
 lane change scenarios.
 
+On rear-approach cases with rain, noise, 0.2 s lag and 0.2 s delay (90 runs), the trained
+driver above fails 83 by leaving the lane. One trained with `--robust` (3 million steps,
+one run) stays in its lane but collides in 28; with the safety filter around it, it passed
+all 90, and all 90 again on fresh seeds (26 collisions there without the filter).
+
 Where the rule-based driver fails (see Status for the numbers):
 
 - Rain with night and the stopped vehicle: impossible, stopping takes longer than the
@@ -206,12 +211,14 @@ tolerate and its error in a turn, and compares both with the simulator.
 On 5 maps the rule-based driver finished 4 and left the road on 1. It reads the true
 positions from MetaDrive and does not plan routes or change lanes.
 
-## 3D replay (not tested yet)
+## 3D replay
 
     python3 -m adas.export cut_in runs/cut_in.json
-    blender -b -P scripts/blender_scene.py -- runs/cut_in.json runs/cut_in.blend
+    blender -b -P scripts/blender_scene.py -- runs/cut_in.json runs/cut_in.blend --still runs/cut_in.png
 
-For Isaac Sim see [docs/isaac.md](docs/isaac.md). Neither script has been run yet.
+Add `--prius third_party/car_demo/prius_description` to use the car model from
+[docs/models.md](docs/models.md). For Isaac Sim see [docs/isaac.md](docs/isaac.md); that
+script has not been run yet.
 
 ## Notes
 

@@ -1,15 +1,29 @@
 """Build an animated 3D scene from an exported episode.
 
-    blender -b -P scripts/blender_scene.py -- runs/cut_in.json runs/cut_in.blend [still.png]
+    blender -b -P scripts/blender_scene.py -- runs/cut_in.json runs/cut_in.blend \
+        [--still s.png] [--frames DIR --range 80 260] [--prius third_party/car_demo/prius_description]
+
+--frames writes numbered PNGs; join them with
+    ffmpeg -framerate 20 -pattern_type glob -i 'DIR/*.png' -pix_fmt yuv420p out.mp4
 """
+import argparse
 import json
 import math
+import os
 import sys
 
 import bpy
 
-args = sys.argv[sys.argv.index("--") + 1:]
-with open(args[0]) as f:
+parser = argparse.ArgumentParser()
+parser.add_argument("episode")
+parser.add_argument("blend")
+parser.add_argument("--still")
+parser.add_argument("--frames", help="folder for animation frames")
+parser.add_argument("--range", nargs=2, type=int, metavar=("FIRST", "LAST"))
+parser.add_argument("--prius", help="prius_description folder (see docs/models.md)")
+parser.add_argument("--engine", default="BLENDER_EEVEE", choices=["BLENDER_EEVEE", "CYCLES"])
+args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+with open(args.episode) as f:
     data = json.load(f)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -68,6 +82,44 @@ def car(name, paint):
     return root
 
 
+def prius(name, paint):
+    """The Prius body and wheels from its URDF layout, facing +x."""
+    root = bpy.data.objects.new(name, None)
+    scene.collection.objects.link(root)
+    frame = bpy.data.objects.new(name + "_frame", None)
+    frame.rotation_euler = (0, 0, math.pi / 2)
+    frame.parent = root
+    scene.collection.objects.link(frame)
+
+    def mesh(file, loc):
+        bpy.ops.wm.obj_import(filepath=os.path.join(os.path.abspath(args.prius), "meshes", file),
+                              forward_axis="Y", up_axis="Z")
+        for o in bpy.context.selected_objects:
+            o.scale, o.location, o.parent = (0.01, 0.01, 0.01), loc, frame
+            if file == "hybrid_body.obj":
+                for slot in o.material_slots:
+                    if paint and slot.material and slot.material.name.split(".")[0] == "Hybrid":
+                        slot.material = paint
+
+    mesh("hybrid_body.obj", (0, 0, 0))
+    for x in (-0.79, 0.79):
+        for y in (-1.41, 1.45):
+            mesh("wheel.obj", (x, y, 0.3))
+    return root
+
+
+def person():
+    root = bpy.data.objects.new("pedestrian", None)
+    scene.collection.objects.link(root)
+    shirt = material("shirt", (0.8, 0.35, 0.02))
+    dark = material("trousers", (0.02, 0.02, 0.03))
+    for y in (-0.12, 0.12):
+        box(f"leg_{y}", (0.18, 0.16, 0.85), (0, y, 0.43), dark, root)
+    box("torso", (0.28, 0.46, 0.65), (0, 0, 1.18), shirt, root)
+    box("head", (0.24, 0.24, 0.26), (0, 0, 1.68), material("skin", (0.45, 0.22, 0.12)), root)
+    return root
+
+
 w = data["lane_width"]
 asphalt = material("asphalt", (0.04, 0.04, 0.045))
 paint = material("line", (0.8, 0.8, 0.8))
@@ -76,8 +128,11 @@ strip("road", 0.0, w * 2.2, 0.0, asphalt)
 strip("left_line", w / 2, 0.15, 0.01, paint, dash=(6, 18))
 strip("right_line", -w / 2, 0.15, 0.01, paint)
 
-ego = car("ego", material("ego_paint", (0.02, 0.15, 0.6), 0.3))
-lead = car("lead", material("lead_paint", (0.55, 0.03, 0.02), 0.3))
+make_car = prius if args.prius else car
+# the Prius ego keeps its textured body; the lead is repainted so the two differ
+ego = make_car("ego", None if args.prius else material("ego_paint", (0.02, 0.15, 0.6), 0.3))
+lead = make_car("lead", material("lead_paint", (0.55, 0.03, 0.02), 0.3))
+walker = person() if any(fr.get("pedestrian") for fr in data["frames"]) else None
 
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 cam.data.lens = 32
@@ -102,7 +157,10 @@ for n, fr in enumerate(data["frames"], 1):
     cam.rotation_euler = (math.radians(75), 0, h - math.pi / 2)
     objs = [ego, cam]
     hidden = fr["lead"] is None
-    for o in [lead, *lead.children]:
+    if walker is not None and fr.get("pedestrian"):
+        walker.location = (*fr["pedestrian"], 0)
+        walker.keyframe_insert("location", frame=n)
+    for o in [lead, *lead.children_recursive]:
         o.hide_viewport = o.hide_render = hidden
         o.keyframe_insert("hide_viewport", frame=n)
         o.keyframe_insert("hide_render", frame=n)
@@ -114,11 +172,18 @@ for n, fr in enumerate(data["frames"], 1):
         o.keyframe_insert("location", frame=n)
         o.keyframe_insert("rotation_euler", frame=n)
 
-scene.render.engine = "CYCLES"
-scene.cycles.samples = 32
+scene.render.engine = args.engine
+if args.engine == "CYCLES":
+    scene.cycles.samples = 32
 scene.render.resolution_x, scene.render.resolution_y = 960, 540
-bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath(args[1]))
-if len(args) > 2:
-    scene.frame_set(len(data["frames"]) // 2)
-    scene.render.filepath = args[2]
+scene.render.image_settings.file_format = "PNG"
+bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.blend))
+first, last = args.range or (1, len(data["frames"]))
+if args.still:
+    scene.frame_set((first + last) // 2)
+    scene.render.filepath = os.path.abspath(args.still)
     bpy.ops.render.render(write_still=True)
+if args.frames:
+    scene.frame_start, scene.frame_end = first, min(last, len(data["frames"]))
+    scene.render.filepath = os.path.abspath(args.frames) + "/"
+    bpy.ops.render.render(animation=True)

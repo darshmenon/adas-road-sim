@@ -12,4 +12,5 @@ Both state the Apache 2.0 license; check it again before reusing their meshes.
     git clone --depth 1 https://github.com/osrf/car_demo.git
     git clone --depth 1 https://github.com/autowarefoundation/sample_vehicle_launch.git
 
-Neither has been loaded into Blender or Isaac Sim with this project yet.
+The Prius has been used in the Blender replay (`--prius`). The Lexus has not been used:
+its mesh is a DAE file, which recent Blender versions do not import.
