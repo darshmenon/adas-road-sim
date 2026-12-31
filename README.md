@@ -124,10 +124,15 @@ The trained driver comes from a single run of about 1.2 million steps. It never 
 speed limits or pedestrians in training. The rule-based driver also passes the three
 lane change scenarios.
 
-On rear-approach cases with rain, noise, 0.2 s lag and 0.2 s delay (90 runs), the trained
-driver above fails 83 by leaving the lane. One trained with `--robust` (3 million steps,
-one run) stays in its lane but collides in 28; with the safety filter around it, it passed
-all 90, and all 90 again on fresh seeds (26 collisions there without the filter).
+On 18 rear-approach cases with rain, noise, 0.2 s lag and 0.2 s delay, 5 noise seeds each
+(90 runs), the trained driver above fails 83 by leaving the lane. One trained with
+`--robust` (3 million steps, one run) stays in its lane but collides in 28; with the
+safety filter around it, there were no collisions or lane departures.
+
+That is not a full pass: the check ignores speed, and this driver does not hold the set
+speed. Asked for 10 km/h it reaches 44, asked for 30 it reaches 54. In the 130 km/h case
+it has slowed to 102 km/h before the target appears, which makes that case easier than
+it should be. These numbers are from local model files and are not a committed test.
 
 Where the rule-based driver fails (see Status for the numbers):
 
