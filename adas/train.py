@@ -224,7 +224,7 @@ def train(steps=1_000_000, out=DEFAULT_PATH, seed=0, n_envs=16, horizon=128, log
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--steps", type=int, default=1_000_000)
-    p.add_argument("--out", default=str(DEFAULT_PATH))
+    p.add_argument("--out", help="default runs/ppo.pt, or runs/ppo_robust.pt with --robust")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--max-minutes", type=float, default=9.0)
     p.add_argument("--episodes", type=int, default=100, help="assessment episodes (0: skip)")
@@ -232,6 +232,7 @@ def main():
                    help="train and assess with random delay, lag, noise and rain")
     p.add_argument("--init", help="checkpoint to start from")
     args = p.parse_args()
+    args.out = args.out or str(DEFAULT_PATH.with_name("ppo_robust.pt") if args.robust else DEFAULT_PATH)
 
     torch.set_num_threads(2)
     if args.episodes:
