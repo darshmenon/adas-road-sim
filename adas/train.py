@@ -11,7 +11,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .env import AdasEnv, Scenario
+from .env import AdasEnv, Scenario, with_weather
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "runs" / "ppo.pt"
 OBS_DIM, ACT_DIM = 8, 2
@@ -19,7 +19,19 @@ REWARD_SCALE = 0.1
 GAMMA, LAM, CLIP = 0.99, 0.95, 0.2
 
 
-def random_scenario(rng):
+def degrade(sc, rng):
+    """Random reaction delay, actuator lag, sensor noise and weather on a scenario."""
+    sc.reaction_delay = float(rng.choice([0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]))
+    sc.actuator_lag = float(rng.uniform(0.0, 0.3))
+    level = rng.uniform()
+    sc.lat_noise, sc.heading_noise = 0.1 * level, 0.02 * level
+    sc.gap_noise, sc.speed_noise = 2.0 * level, 1.0 * level
+    if rng.random() < 0.3:
+        sc = with_weather(sc, "rain")
+    return sc
+
+
+def random_scenario(rng, robust=False):
     """Random road (chosen by the env), lead speed, gap, braking and cut-ins."""
     set_speed = rng.uniform(15.0, 30.0)
     ego = max(0.0, set_speed + rng.uniform(-8.0, 3.0))
@@ -38,7 +50,7 @@ def random_scenario(rng):
     elif kind == "cut_in":
         speed = max(0.0, ego - rng.uniform(-3.0, 8.0))
         sc.cut_in = (rng.uniform(2.0, 15.0), rng.uniform(12.0, 45.0), speed)
-    return sc
+    return degrade(sc, rng) if robust else sc
 
 
 class ActorCritic(nn.Module):
@@ -84,14 +96,14 @@ def load_policy(path=DEFAULT_PATH):
     return _policy_from(model)
 
 
-def assess(policy, episodes=100, seed=10_000):
+def assess(policy, episodes=100, seed=10_000, robust=False):
     """Deterministic rollouts on a fixed set of random scenarios."""
     rng = np.random.default_rng(seed)
     env = AdasEnv()
     crashes = off = steps = 0
     offset = speed = ret = 0.0
     for ep in range(episodes):
-        env.scenario = random_scenario(rng)
+        env.scenario = random_scenario(rng, robust)
         obs, _ = env.reset(seed=seed + ep)
         done = False
         while not done:
@@ -109,7 +121,7 @@ def assess(policy, episodes=100, seed=10_000):
 
 
 def train(steps=1_000_000, out=DEFAULT_PATH, seed=0, n_envs=16, horizon=128, log_every=10,
-          max_minutes=None):
+          max_minutes=None, robust=False, init=None):
     torch.set_num_threads(2)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -117,11 +129,13 @@ def train(steps=1_000_000, out=DEFAULT_PATH, seed=0, n_envs=16, horizon=128, log
     out.parent.mkdir(parents=True, exist_ok=True)
 
     model = ActorCritic()
+    if init:
+        model.load_state_dict(torch.load(init, map_location="cpu", weights_only=True))
     opt = torch.optim.Adam(model.parameters(), lr=1e-3, eps=1e-5)
     envs = [AdasEnv() for _ in range(n_envs)]
 
     def reset(i, env_seed=None):
-        envs[i].scenario = random_scenario(rng)
+        envs[i].scenario = random_scenario(rng, robust)
         return envs[i].reset(seed=env_seed)[0]
 
     obs = np.stack([reset(i, seed + i) for i in range(n_envs)])
@@ -214,16 +228,20 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--max-minutes", type=float, default=9.0)
     p.add_argument("--episodes", type=int, default=100, help="assessment episodes (0: skip)")
+    p.add_argument("--robust", action="store_true",
+                   help="train and assess with random delay, lag, noise and rain")
+    p.add_argument("--init", help="checkpoint to start from")
     args = p.parse_args()
 
     torch.set_num_threads(2)
     if args.episodes:
         torch.manual_seed(args.seed)
-        print("untrained", assess(_policy_from(ActorCritic()), args.episodes))
-    path = train(args.steps, args.out, args.seed, max_minutes=args.max_minutes)
+        print("untrained", assess(_policy_from(ActorCritic()), args.episodes, robust=args.robust))
+    path = train(args.steps, args.out, args.seed, max_minutes=args.max_minutes,
+                 robust=args.robust, init=args.init)
     print("saved", path)
     if args.episodes:
-        print("trained  ", assess(load_policy(path), args.episodes))
+        print("trained  ", assess(load_policy(path), args.episodes, robust=args.robust))
 
 
 if __name__ == "__main__":

@@ -22,7 +22,11 @@ def export(name, path, control=policy):
         lead = None
         if env.lead_s is not None:
             lead = road.pose(min(env.lead_s, road.length))
-        frames.append({"t": info["t"], "ego": [x, y, h + env.psi], "lead": lead})
+        walker = None
+        if env.ped_y is not None:
+            walker = road.pose(env.scenario.pedestrian[0], env.ped_y)[:2]
+        frames.append({"t": info["t"], "ego": [x, y, h + env.psi], "lead": lead,
+                       "pedestrian": walker})
     data = {"scenario": name, "dt": DT, "lane_width": road.lane_width,
             "car_length": CAR_LENGTH,
             "centre": [road.pose(i * road.ds) for i in range(len(road.curv))],

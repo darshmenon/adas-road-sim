@@ -100,6 +100,7 @@ failures: they describe fixes not yet made, such as the pedestrian cases.
 Model files are not included, so train them first.
 
     python3 -m adas.train --steps 1500000  # PPO driver, saved to runs/ppo.pt
+    python3 -m adas.train --robust --steps 3000000 --out runs/ppo_robust.pt  # with delay and noise
     python3 -m adas.compare                # rules against the trained driver
     python3 -m adas.lanes train            # camera lane detector
 
@@ -215,3 +216,7 @@ For Isaac Sim see [docs/isaac.md](docs/isaac.md). Neither script has been run ye
 ## Notes
 
 [docs/research.md](docs/research.md) lists other simulators and test sources.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
